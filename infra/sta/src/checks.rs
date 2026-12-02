@@ -200,7 +200,7 @@ impl Ctx<'_, '_> {
     /// and an early one (`early`): where both paths go through the same
     /// nets from their reference edges, the last shared net's spread.
     fn credit(&self, late: u32, early: u32) -> i64 {
-        crate::waves::credit(&self.w.nodes, late, early, self.across)
+        crate::waves::credit(self.d, &self.w.nodes, late, early, self.across)
     }
 
     /// The credit between one signal's own edges (a pulse's two, or a
@@ -208,7 +208,7 @@ impl Ctx<'_, '_> {
     /// edges, each edge's delay along it measured from its own edge, since
     /// it's one path a tick apart (RFC 0048 9.2).
     fn credit_edges(&self, late: u32, early: u32) -> i64 {
-        crate::waves::credit(&self.w.nodes, late, early, true)
+        crate::waves::credit(self.d, &self.w.nodes, late, early, true)
     }
 
     /// The smallest fraction a check passes with: its slack moves with the
@@ -730,6 +730,25 @@ impl Ctx<'_, '_> {
     /// none changing), and for how long no driver surely is.
     fn floating(&self, net: u32, a: i64, b: i64) -> Option<(bool, i64)> {
         let d = self.d;
+        // a pin behind wire stages floats when the net they start from
+        // does, later by the wires' delays
+        let (mut net, mut a, mut b) = (net, a, b);
+        loop {
+            let drv = &d.drivers[net as usize];
+            let [o] = drv.as_slice() else { break };
+            let out = &d.outs[*o as usize];
+            let c = &d.chips[out.chip as usize];
+            let (Kind::Comb { arcs, .. }, Source::Net(m)) = (&out.kind, c.source(0)) else {
+                break;
+            };
+            if c.model != "wire" {
+                break;
+            }
+            let w = arcs[0].d;
+            a -= w.max;
+            b -= w.min.unwrap_or(0);
+            net = m;
+        }
         let ni = net as usize;
         if d.pulled[ni] || d.rail[ni].is_some() || self.t.constant[ni].is_some() {
             return None;

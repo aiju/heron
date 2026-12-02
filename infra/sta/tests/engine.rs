@@ -1143,3 +1143,81 @@ fn wire_keeps_a_clean_change_to_a_value_not_known() {
     let glitches: Vec<&sta::CheckOut> = r[0].worst.iter().filter(|c| c.check == "glitch").collect();
     assert!(glitches.is_empty(), "{glitches:?}");
 }
+
+impl Build {
+    /// A clock driver: Y1 and Y2 (pins 0 and 1) = A (pin 2), 3 to 5 ns,
+    /// its outputs 0.6 ns apart at most and two parts 1 ns.
+    fn clock_driver(&mut self, r: &str, y1: &str, y2: &str, a: &str) {
+        let out = |pin: u32| OutIn {
+            pin,
+            func: Some(vec![vec![(2, 1)]]),
+            inv: false,
+            arcs: vec![arc(&[2], 3000, 5000)],
+            enable: None,
+            on: vec![],
+            off: vec![],
+        };
+        let desc = Desc {
+            outputs: vec![out(0), out(1)],
+            skew: Some([600, 1000]),
+            ..Desc::default()
+        };
+        self.chip(r, "clkdrv", &[("Y1", y1), ("Y2", y2), ("A", a)], Some(desc));
+        self.chips.last_mut().unwrap().outputs = vec![0, 1];
+    }
+}
+
+#[test]
+fn clock_driver_skew() {
+    // R1 into R2, each on its own clock driver's output: R2's hold is
+    // R1's 1.5 ns against the drivers' 2 ns spread and the hold's 0.4,
+    // with the spread credited down to the driver's skew: one part's two
+    // outputs 0.6 ns, two parts 1 ns
+    for (same, want) in [(true, 1500 - 600 - 400), (false, 1500 - 1000 - 400)] {
+        let mut b = Build::new();
+        b.osc("MCLK", 20_000);
+        if same {
+            b.clock_driver("U_CK", "CK1", "CK2", "MCLK");
+        } else {
+            b.clock_driver("U_CK1", "CK1", "N1", "MCLK");
+            b.clock_driver("U_CK2", "N2", "CK2", "MCLK");
+        }
+        b.reg("R1", "Q1", "D1", "CK1", [1500, 2000, 1000, 400]);
+        b.gate("U1", "D1", &["Q1"], not(1), 1000, 2000);
+        b.reg("R2", "Q2", "Q1", "CK2", [1500, 2000, 1000, 400]);
+        let r = analyse(
+            &b.design(),
+            &case(&[("Q1", 0, 1)], "Q1"),
+            &Options::default(),
+        )
+        .unwrap();
+        let hold = r[0]
+            .worst
+            .iter()
+            .filter(|c| c.chip == "R2" && c.check == "hold")
+            .map(|c| c.slack)
+            .min();
+        assert_eq!(hold, Some(want), "same part {same}: {:?}", r[0].worst);
+    }
+}
+
+#[test]
+fn float_behind_a_wire() {
+    // a three-state buffer lets go of N just after the edge at which R
+    // samples it through a wire: no driver is surely on in R's hold, which
+    // the wire's stage mustn't hide
+    let mut b = Build::new();
+    b.osc("MCLK", 20_000);
+    b.reg("RE", "E", "EN", "MCLK", [1000, 2000, 1000, 0]);
+    b.gate("UE", "EN", &["E"], not(1), 1000, 2000);
+    b.buf_en("UB", "N", "VCC", "E", (1000, 2000), (0, 500));
+    b.reg("R", "Q", "N", "MCLK", [1000, 2000, 1000, 1500]);
+    b.chips.last_mut().unwrap().in_delays = vec![[0, 0], [0, 1000], [0, 0]];
+    let r = analyse(&b.design(), &case(&[("E", 1, 0)], "E"), &Options::default()).unwrap();
+    let floats: Vec<&sta::CheckOut> = r[0]
+        .worst
+        .iter()
+        .filter(|c| c.chip == "R" && c.what.contains("no driver surely on"))
+        .collect();
+    assert!(!floats.is_empty(), "{:?}", r[0].worst);
+}

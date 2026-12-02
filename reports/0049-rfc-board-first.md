@@ -1021,8 +1021,10 @@ card.
    **Built** (Emily, 2026-12-02): the plan in
    [clocking-and-front-end.md, 6](0049-rfc-board-first/clocking-and-front-end.md#6-the-write-phase-at-6-or-7-ticks),
    every cycle at 7 ticks, under the strict analysis; the speed-ups are
-   an experiment for later. Only holds fail now, and whether the
-   analysis may take the CDC341's own skew figures is **open**
+   an experiment for later. The analysis takes the CDC341's skew
+   figures (Emily, 2026-12-02). What fails is holds: a net floating
+   while it's captured (the read latches, the queue), which the engine
+   hid until now, and 0.1-0.6 ns from the wires' model; both **open**
    ([7](0049-rfc-board-first/clocking-and-front-end.md#7-the-write-phase-built-at-7-ticks-2026-12-02)).
 2. **The clocking, again:** a board can't sample CTRL's phases a tick
    after they change, which the read address on the master clock (for

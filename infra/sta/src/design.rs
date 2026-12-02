@@ -172,6 +172,8 @@ pub struct Chip {
     pub family: String,
     /// Its pins that drive.
     pub out_pins: Vec<u32>,
+    /// A clock driver's skews (Desc::skew).
+    pub skew: Option<[i64; 2]>,
 }
 
 impl Chip {
@@ -409,6 +411,7 @@ impl Design {
             sensitive: Vec::new(),
             family: "wire".into(),
             out_pins: vec![1],
+            skew: None,
         });
         self.chips[ci].nets[p as usize] = Some(new);
     }
@@ -454,6 +457,7 @@ impl Design {
             sensitive: Vec::new(),
             family: c.family.clone(),
             out_pins: c.outputs.clone(),
+            skew: c.desc.as_ref().and_then(|x| x.skew),
         };
         let r = c.reference.clone();
         let add = |d: &mut Design, chip: &mut Chip, o: Output| {

@@ -433,7 +433,7 @@ credit between them. Its other checks have 2 ns or more. Y's enable may
 pulse as RDA rises (WEN, loaded at 0, settles in a window that overlaps
 RDA's by 0.8 ns); the handover check covers it.
 
-**What still fails: holds only,** all of them from before (and fewer):
+**What still failed: holds only,** all of them from before (and fewer):
 
 | Where | Worst | The path |
 |---|---:|---|
@@ -448,13 +448,10 @@ Two things make them, both the analysis's model rather than the design's
 timing as such:
 
 - **The clock trees' spread.** The CDC341's delay is 3.1-4.9 ns, and the
-  engine takes each output and each part on its own: two boards' clocks
-  can be 3.6 ns apart from the two trees alone, and 1.5 more from the
+  engine took each output and each part on its own: two boards' clocks
+  could be 3.6 ns apart from the two trees alone, and 1.5 more from the
   slots' traces. The datasheet bounds what matters here more tightly: two
   outputs of one part 0.6 ns apart (tsk(o)), two parts 1 ns (tsk(pr)).
-  Taking those would credit about 2 ns between boards (by hand: 1.2 for
-  the card's CDC341, 0.8 for the boards'), which clears the µPC (+0.3),
-  FAR (+0.6) and VA (+0.9), and leaves FPC at −0.1.
 - **The wires on a board:** 0-1 ns at every pin, independently, so two
   pins on one clock net may be 1 ns apart, and a register's data may
   arrive with no wire at all. Against the control store's output hold
@@ -462,15 +459,60 @@ timing as such:
   the microinstruction registers miss by 0.1-0.6 ns. The routed boards'
   delays (the PCB branch's) would replace this.
 
+**The skew figures (Emily, 2026-12-02: the analysis takes them).** The
+engine now credits a clock driver's skew past the point where two paths
+part (RFC 0048 9.1): two outputs of one CDC341 1.2 ns of their 1.8 ns
+spread, two CDC341s 0.8 ns. That clears the µPC and VA, and takes FAR
+and FPC to −0.15 and −0.1 ns: what's left there is the slots' traces
+(1-2.5 ns each, matched on the napkin but taken one by one) and the
+board's wires. U_SZ (MCLK's tree against CYC's, which has U_CGA in it)
+and the microinstruction registers (one clock net) don't change.
+
+**A gap in the engine, and what it hid.** Nothing may sample a net while
+no driver is surely on (RFC 0048 9.6), but the check stopped at a wire's
+stage, which counts as a driver always on: with the wires in, it never
+fired. Fixed (an engine test; v2_hw's and Chibi's results don't change),
+it shows two places where a driver lets go at the edge its receiver
+captures on:
+
+| Where | Worst | What |
+|---|---:|---|
+| CTRL's queue registers (U_QD, U_QE), in a fetch | −24.4 ns | B, MEM's crossbar letting go as the next word starts, against CTRL's clock |
+| ALU's read latches (U_LA, U_LB), every word | −11.1 ns | the copy letting go one GAL after RDA falls, the latches closing on RDA itself |
+
+Both rely on the net keeping its value for a few ns once its driver has
+let go. The analysis's waves already assume it does (RFC 0048 3: "a net
+whose drivers let go keeps the value it had"); only this check forbids
+it. The slacks are pessimistic as well: the check takes the whole of
+both windows, with no credit for what the driver's turn-off and the
+capture share (for the latches, all of RDA's tree). In the register
+file it's built into 6's plan: in 7 ticks of whole-tick phases there's
+no tick between the latches closing and the write phase for the copy to
+let go in.
+
+**What's left now:**
+
+| Where | Worst |
+|---|---:|
+| CTRL's queue registers, a fetch (B floating) | −24.4 ns |
+| ALU's read latches (the copies' data floating) | −11.1 ns |
+| MEM's microinstruction registers | −0.6 ns |
+| MEM's U_SZ | −0.2 ns |
+| MEM's FAR, FPC; CTRL's and ALU's microinstruction registers | −0.15 to −0.1 ns |
+
 **Open, for Emily:**
 
-1. Whether the analysis may take the CDC341's own skew figures (an
-   engine change, RFC 0048's), or the holds between boards get fixed in
-   the design: a delay of 2-3 ns on UPCN and on the paths into FPC, FAR
-   and VA, which has to be a part with a guaranteed minimum (a buffer's
-   is 1 ns).
-2. The microinstruction registers' holds: sign off on the napkin's wires
-   until the routed delays are in, or change the parts.
+1. **A floating net in a hold:** the RFC's rule as it stands (then the
+   register file needs a keeper on its 64 data lines, or 8 ticks, and B
+   a keeper or a bus discipline at the cycle's start), or a bounded time
+   a net keeps its value once its drivers let go (an ABT input leaks at
+   most 1 µA: on tens of pF that's microseconds, so a few tens of ns
+   would be safe, crosstalk aside), or the check only before the edge
+   (late data), not in the hold.
+2. **The wires' model:** the slots' clock traces as matched (they are on
+   the napkin), and the board's wires, until the routed delays are in;
+   or sign off on the microinstruction registers', FAR's, FPC's and
+   U_SZ's 0.1-0.6 ns.
 
 **What it costs:** every cycle at 7 is the "at 7 ticks" column of
 [microcode-and-model.md](microcode-and-model.md) and
@@ -484,9 +526,9 @@ WAIT_IO at the card is as before (20,400 times, at worst −1.2 ns).
 **The checks:** `heron reed check`, `heron test reed`, `heron reed hw
 check` (four programs at both corners, three seeds: all right, no
 violations on the timed boards), `hw lockstep`, `systest` (the same as
-draft 2's), `fuzz` (every family), the kernel on the model and at chip level, `heron
-test`, `heron test v2_hw chibi`, and the Rust workspace's fmt, clippy
-and tests.
+draft 2's), `fuzz` (every family), the kernel on the model and at chip
+level, `heron test`, `heron test v2_hw`, `heron test chibi`, and the
+Rust workspace's fmt, clippy and tests.
 
 ## What I'd do
 

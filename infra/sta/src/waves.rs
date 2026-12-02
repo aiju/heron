@@ -267,7 +267,8 @@ pub(crate) fn shared(nodes: &[Node], a: &[u32], b: &[u32]) -> usize {
 /// an early one (`early`): where both paths go through the same nets from
 /// their reference edges, the last shared net's spread; from different
 /// edges only if `across`, each one's delay measured from its own edge.
-pub(crate) fn credit(nodes: &[Node], late: u32, early: u32, across: bool) -> i64 {
+/// Past the nets they share, a clock driver's skew (skew_credit).
+pub(crate) fn credit(d: &Design, nodes: &[Node], late: u32, early: u32, across: bool) -> i64 {
     if late == NONE || early == NONE {
         return 0;
     }
@@ -280,12 +281,67 @@ pub(crate) fn credit(nodes: &[Node], late: u32, early: u32, across: bool) -> i64
     let (x, y) = (nodes[a[k - 1] as usize], nodes[b[k - 1] as usize]);
     if ra.event == rb.event {
         // one edge: its own jitter is common too
-        (x.t - y.t).max(0)
+        (x.t - y.t).max(0) + skew_credit(d, nodes, &a, &b, k)
     } else if across {
         ((x.t - ra.t) - (y.t - rb.t)).max(0)
     } else {
         0
     }
+}
+
+/// From where two paths from one edge part (at index k of both), stage
+/// by stage while they go through the same kind of thing: through two
+/// outputs of one clock driver, the spread its delay gives them less its
+/// output skew; through two clock drivers of one part, less its part
+/// skew; through a wire each, nothing, and on. A stage of any other kind
+/// ends it (RFC 0048 9.1).
+fn skew_credit(d: &Design, nodes: &[Node], a: &[u32], b: &[u32], k: usize) -> i64 {
+    let driver = |n: &Node| -> Option<u32> {
+        if n.key & STATE != 0 {
+            return None;
+        }
+        match d.drivers.get(n.key as usize).map(|v| v.as_slice()) {
+            Some([o]) => Some(d.outs[*o as usize].chip),
+            _ => None,
+        }
+    };
+    let mut total = 0;
+    let mut i = k;
+    while i < a.len() && i < b.len() {
+        let (na, nb) = (nodes[a[i] as usize], nodes[b[i] as usize]);
+        let (Some(ca), Some(cb)) = (driver(&na), driver(&nb)) else {
+            break;
+        };
+        let (pa, pb) = (&d.chips[ca as usize], &d.chips[cb as usize]);
+        if pa.model == "wire" && pb.model == "wire" {
+            i += 1;
+            continue;
+        }
+        let skew = match (pa.skew, pb.skew) {
+            (Some(s), Some(_)) if ca == cb => s[0],
+            (Some(s), Some(t)) if pa.part == pb.part => s[1].max(t[1]),
+            _ => break,
+        };
+        // the spread the two stages' times have, at most the part's own
+        // (a pin's load or extra delay isn't the part's to credit)
+        let spread = |n: &Node| {
+            d.label_delays
+                .get(n.label as usize)
+                .copied()
+                .flatten()
+                .and_then(|x| x.min.map(|m| x.max - m))
+        };
+        let (Some(sa), Some(sb)) = (spread(&na), spread(&nb)) else {
+            break;
+        };
+        let (da, db) = (
+            na.t - nodes[a[i - 1] as usize].t,
+            nb.t - nodes[b[i - 1] as usize].t,
+        );
+        total += ((da - db).min(sa.min(sb)) - skew).max(0);
+        i += 1;
+    }
+    total
 }
 
 pub fn event_time(e: u32, period: i64) -> i64 {
@@ -814,7 +870,8 @@ impl<'a> Waves<'a> {
                 .iter()
                 .filter(|t| t.after == c && t.e >= rt.e)
                 .min_by_key(|t| t.e)?;
-            if part.e - (et.l + hold) + credit(&self.nodes, et.cl, part.ce, self.across) < 0 {
+            if part.e - (et.l + hold) + credit(self.d, &self.nodes, et.cl, part.ce, self.across) < 0
+            {
                 return None;
             }
             window = Some(window.map_or((et.e, et.l), |(e, l)| (e.min(et.e), l.max(et.l))));

@@ -507,6 +507,23 @@ run's `cppr_across_edges` credits them the spread of the shared part's
 delay, each measured from its own edge, for comparison.) Each output's enable is a point of its own,
 so two drivers on one bus share only what their enables really share.
 
+Past the last pin the two paths share, a clock driver's skew figures
+add to the credit (Emily, 2026-12-02). Stage by stage from there, while
+both paths go through the same kind of stage:
+
+- two outputs of one clock driver: the spread the two outputs' times
+  have, at most the part's own (its maximum less its minimum), less its
+  output skew (the CDC341's tsk(o), 0.6 ns);
+- two clock drivers of one part: the same, less its part skew (tsk(pr),
+  1 ns);
+- a wire each: no credit, and on to the next stage.
+
+Any other stage, a part without skew figures or two different ones, ends
+it. A part's skew figures are its data's `skew out` and `skew part`. Its
+datasheet gives tsk(pr) for parts under the same conditions; between
+boards on one backplane, the supply and the temperature differ a little,
+which its drift figures put at a few hundredths of a nanosecond.
+
 A change that may overlap the edge's window is late data (a setup) if
 it goes back to an earlier reference edge and may start before the
 edge's earliest time; else it's early data (a hold), a race with the
@@ -612,7 +629,10 @@ off, surely on, maybe on (stable, but its value not known) or changing.
 - Nothing samples or strobes a net while no driver is surely on, unless
   a pull-up holds it. Before the edge's earliest time that's late data,
   which a length fixes (`float`); from it, a hold. Where a driver that
-  is maybe on is involved, it's unresolved.
+  is maybe on is involved, it's unresolved. A pin behind a wire stage
+  floats when the net the wire starts from does, later by the wire's
+  delay (fixed 2026-12-02: the wire's stage had counted as a driver
+  always on, which hid every float at a pin with a wire).
 - At the window's start, the previous cycle's drivers come from the
   tails or the pairs ([8](#8-cases)); without them, an overlap there is
   unresolved.

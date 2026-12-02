@@ -389,6 +389,10 @@ def describe(inst, timing, variant):
         out["regs"].append(_reg(index[pin], r, data, index, names))
     for c in t.timing:
         _check(c, data, index, names, out)
+    # a clock driver's skews (RFC 0048 9.1): between two of its outputs,
+    # and between two of its parts, ps
+    if "skew out" in data.limits and "skew part" in data.limits:
+        out["skew"] = [data.limits["skew out"], data.limits["skew part"]]
     return out
 
 

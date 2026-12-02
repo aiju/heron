@@ -79,6 +79,10 @@ pub struct Desc {
     /// Outputs on a clock of the chip's own.
     #[serde(default)]
     pub asynchronous: Vec<u32>,
+    /// A clock driver's skews, ps: between two of its outputs (tsk(o)),
+    /// and between two parts of its type (tsk(pr)).
+    #[serde(default)]
+    pub skew: Option<[i64; 2]>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
