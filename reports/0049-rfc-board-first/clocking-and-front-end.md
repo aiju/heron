@@ -476,12 +476,15 @@ timing as such:
 [microcode-and-model.md](microcode-and-model.md) and
 [system.md](system.md): 13-17% slower than 6 would have been on RFC
 0050's suite. The kernel on the model: 715,788 instructions, 1,734,708
-cycles, 241 ms.
+cycles, 241 ms. At chip level (`heron reed kernel --chip`) it halts
+after 1,782,853 cycles, 273 ms, with the same results as the model's and
+no timing violation on CTRL, ALU, MEM or the clock card; the IO board's
+WAIT_IO at the card is as before (20,400 times, at worst −1.2 ns).
 
 **The checks:** `heron reed check`, `heron test reed`, `heron reed hw
 check` (four programs at both corners, three seeds: all right, no
 violations on the timed boards), `hw lockstep`, `systest` (the same as
-draft 2's), `fuzz` (every family), the kernel on the model, `heron
+draft 2's), `fuzz` (every family), the kernel on the model and at chip level, `heron
 test`, `heron test v2_hw chibi`, and the Rust workspace's fmt, clippy
 and tests.
 
