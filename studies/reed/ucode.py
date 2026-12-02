@@ -99,13 +99,9 @@ class Word:
     def length(self):
         if self.ticks is not None:
             return self.ticks
-        # a load, a store or a fetch: 7 (sta: through the page map's SRAMs;
-        # and an I/O device's WAIT_IO in time for the clock card)
-        if self.get("CTRL", "BFREE") or self.get("MEM", "MOP") in (F.MOP["LOAD"], F.MOP["STORE"]):
-            return 7
-        # an address computed in the ALU onto A for MAR: 6 (sta: r + d16)
-        mar = self.get("MEM", "MARLD") and self.get("ALU", "AOUT") == F.AOUT["F"]
-        return 6 if mar else 5
+        # every cycle is 7 ticks: the register file's read, then its write
+        # (RFC 0049 clocking-and-front-end.md 6)
+        return 7
 
 
 def W(label=None, fields="", next="next", **kw):

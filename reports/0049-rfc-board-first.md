@@ -1018,8 +1018,12 @@ card.
    a write in one cycle of a single-ported copy don't fit 5 or 6 with
    margin, and 5 was worth about 1% on RFC 0050's suite. A dual-ported
    register file: leaning against (special parts), not a definite no.
-   The netlist isn't changed yet: the design gets completed first, and
-   this comes back after ([clocking-and-front-end.md, 6](0049-rfc-board-first/clocking-and-front-end.md#6-the-write-phase-at-6-or-7-ticks)).
+   **Built** (Emily, 2026-12-02): the plan in
+   [clocking-and-front-end.md, 6](0049-rfc-board-first/clocking-and-front-end.md#6-the-write-phase-at-6-or-7-ticks),
+   every cycle at 7 ticks, under the strict analysis; the speed-ups are
+   an experiment for later. Only holds fail now, and whether the
+   analysis may take the CDC341's own skew figures is **open**
+   ([7](0049-rfc-board-first/clocking-and-front-end.md#7-the-write-phase-built-at-7-ticks-2026-12-02)).
 2. **The clocking, again:** a board can't sample CTRL's phases a tick
    after they change, which the read address on the master clock (for
    5 ticks) and strobes made on each board would need; phases each

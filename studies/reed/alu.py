@@ -2,25 +2,28 @@
 
 The register file is two copies of 64K x 32 (four IS61C6416s, each as two
 8-bit halves), one per read port, both written with every result. Its
-read and write share each cycle, through latches:
+read and write share each cycle of n ticks, on the clock card's phases,
+each pin at most one GAL from the clock tree (RFC 0049's
+clocking-and-front-end.md, 6):
 
-  - from the board's clock (CK2, Y's) until the write phase, LE is high:
-    the copies read (their addresses from U_RAG0-1 and U_RBG0-1: d, s, x
-    or the microinstruction's K), and the 74ABT573 latches pass their
-    data to the ALU's inputs, OA and OB. Opening on CK2, the latches
-    can't pass the next read before the board has taken the result;
-  - otherwise (from the write phase, WPH, the cycle's last three ticks,
-    until the board's clock) the latches hold, and since the addresses
-    and enables take LEW (LE's copy), they change only after the latches have closed:
-    the copies' addresses switch to W (the last cycle's destination, held
-    in U_WG), and Y_A and Y_B (574s that
-    took the last cycle's result) write it, RFWEA_n and RFWEB_n low while WRS
-    is (the write phase's middle tick) and once each copy's address is W;
+  - the read: the copies' addresses (U_RAG0-1 and U_RBG0-1: d, s, x or
+    the microinstruction's K) from the cycle's start; from tick 1 to n-4
+    (RDA) the copies drive and the 74ABT573 latches pass their data to
+    the ALU's inputs, OA and OB; at n-4 the latches close and the copies
+    let go;
+  - the write: from n-3 (WPH) the copies' addresses are W (the last
+    cycle's destination, held in U_WG) and Y_A and Y_B (574s that took
+    the last cycle's result at the cycle's start) drive the copies' data;
+    RFWEA_n and RFWEB_n are low from n-2 to n-1 (WRS), if there's a
+    write; at n Y takes the next result and lets go;
   - a read of the register the write phase is about to write takes Y
     instead of the copy (U_BYP compares both ports' addresses with W and
-    drives the copies', Y's and the latches' enables), so a result is
-    readable in the next cycle. The address muxes and U_BYP are the
-    22V10's 5 ns grade: the read and the bypass then fit a 5-tick cycle.
+    drives the copies' and Y's enables), so a result is readable in the
+    next cycle.
+
+Each handover (the copy and Y on the copies' data, the read's address and
+W's) has a tick between its two sides, so the register file needs 7 ticks
+(the read from 0 to n-4).
 
 The ALU is eight 74F181s with their carry lookahead in U_CLA; U_ALUF gives
 their function and carry from the microinstruction's AOP and CI alone
@@ -90,7 +93,7 @@ def register_file(nl, ck):
             nl.add("sram64k", f"U_RF{copy}{k}", CE="GND", OE=oe, WE=f"RFWE{copy}_n", **a,
                    **{f"IO{i}": data[8 * k + i] for i in range(8)})
             out = OA if copy == "A" else OB
-            nl.add("573", f"U_L{copy}{k}", OE=f"L{copy}OE_n", LE="LE",
+            nl.add("573", f"U_L{copy}{k}", OE=f"L{copy}OE_n", LE="RDA",
                    **{f"D{i + 1}": data[8 * k + i] for i in range(8)},
                    **{f"Q{i + 1}": out[8 * k + i] for i in range(8)})
             nl.add("574", f"U_Y{copy}{k}", OE=f"Y{copy}OE_n", CLK=ck[1 + k // 2],
@@ -123,12 +126,10 @@ def register_file(nl, ck):
     for name, addr, fn in (("U_RAG", RFA, ra), ("U_RBG", RFB, rb)):
         for part, bits in enumerate((range(0, 3), range(3, 5))):
             # (with the consensus terms, W's bit and the read's: a bit
-            # that's the same on both sides doesn't glitch as LEW switches)
-            outs = {addr[i]: (OR(AND(lit("LEW", 0), lit(w[i])), AND(lit("LEW"), fn[i]),
+            # that's the same on both sides doesn't glitch as WPH switches)
+            outs = {addr[i]: (OR(AND(lit("WPH"), lit(w[i])), AND(lit("WPH", 0), fn[i]),
                                  AND(lit(w[i]), fn[i])), False, False)
                     for i in bits}
-            if (name, part) == ("U_RAG", 1):
-                latch_enables(outs, ck)
             if (name, part) == ("U_RBG", 1):
                 # the bank's load enable (EBLD is 0 in a cancelled word)
                 outs["EBLD_n"] = (lit(f("EBLD")[0]), False, True)
@@ -139,47 +140,31 @@ def register_file(nl, ck):
     outs["WEN"] = (negate(eq(f("WS"), F.WS["NONE"])), True, False)
     G.add(nl, "U_WG", outs, clock=ck[1])
     # U_BYP: the bypass (the port's address is W, and W is to be written),
-    # straight from the addresses: each copy's outputs, off in the write
-    # phase and when Y bypasses it, and Y's
+    # straight from the addresses: in the read (RDA) the copy drives
+    # unless it's bypassed, Y if it is; in the write phase (WPH) Y
     outs = {}
     for c, addr in (("A", RFA), ("B", RFB)):
-        # reading, and not W's: the copy drives, Y doesn't
-        own = [AND(lit("LEW"), lit("WEN", 0))]
+        differs = []
         for i in range(5):
-            own += [AND(lit("LEW"), lit(addr[i]), lit(W[i], 0)),
-                    AND(lit("LEW"), lit(addr[i], 0), lit(W[i]))]
+            differs += [{addr[i]: 1, W[i]: 0}, {addr[i]: 0, W[i]: 1}]
+        own = [AND(lit("RDA"), lit("WEN", 0))] + [AND(lit("RDA"), [t]) for t in differs]
         outs[f"RFOE{c}_n"] = (OR(*own), False, True)
-        outs[f"Y{c}OE_n"] = (OR(*own), False, False)
+        # Y off: neither in the write phase nor bypassing the read
+        off = [AND(lit("WPH", 0), lit("RDA", 0)), AND(lit("WPH", 0), lit("WEN", 0))]
+        off += [AND(lit("WPH", 0), [t]) for t in differs]
+        outs[f"Y{c}OE_n"] = (OR(*off), False, False)
     G.add(nl, "U_BYP", outs).part = FAST_GAL
-    # U_RFW: each copy's write strobe, while WRS is and W is to be written,
-    # and only once the copy's address is W: each address bit changes once
-    # in the write phase, so the address can't match before its last bit
-    # has come, and the strobe can't start before the address is there
+    # U_RFW: each copy's write strobe, while WRS is and W is to be written:
+    # the address has been W for a tick, and stays a tick after it ends
     # (not in a cancelled cycle, KILL_n low: the write then is the last
     # word's, so a fault cancels the word before its access as well, as far
     # as its result goes: an address register's step, say)
     outs = {}
     for c, addr in (("A", RFA), ("B", RFB)):
         terms = [AND(lit("WRS")), AND(lit("WEN", 0)), AND(lit("KILL_n", 0))]
-        for i in range(5):
-            terms += [AND(lit(addr[i]), lit(W[i], 0)), AND(lit(addr[i], 0), lit(W[i]))]
         outs[f"RFWE{c}_n"] = (OR(*terms), False, False)
     G.add(nl, "U_RFW", outs).part = FAST_GAL
 
-
-
-def latch_enables(outs, ck):
-    """LE, the latches' enable, opened by this board's clock (Y's) and held
-    open (its own pin, fed back) until the write phase, so that the next
-    read can't reach the ALU before the board has taken the result, and a
-    longer cycle gives the read longer; LEW, the same, for the copies'
-    addresses and the copies' and Y's enables, which so change only while
-    the latches are closed (sta.EXCEPTIONS). In U_RAG1, beside RFA3-4.
-    (WPA: the ALU's write phase, from half a tick after WPH to half a
-    tick into the next cycle; clockcard.py)"""
-    le = OR(AND(lit("WPA", 0), lit(ck[1])), AND(lit("WPA", 0), lit("LE")))
-    outs["LE"] = (le, False, False)
-    outs["LEW"] = (le, False, False)
 
 
 def alu(nl, ck):

@@ -1117,3 +1117,29 @@ fn latch_closing_on_an_unknown_value() {
     let (_, init, tr) = &r[0].traces[0];
     assert_eq!((*init, tr.len()), (2, 0), "{:?}", r[0].traces);
 }
+
+#[test]
+fn wire_keeps_a_clean_change_to_a_value_not_known() {
+    // a clock that changes once, from 1 to a value not known (a NAND with
+    // a net no chip drives), through a wire into a register's clock: one
+    // change still, no glitch
+    let mut b = Build::new();
+    b.osc("MCLK", 20_000);
+    b.reg("RS", "S", "SN", "MCLK", [1000, 2000, 1000, 0]);
+    b.gate("US", "SN", &["S"], not(1), 1000, 2000);
+    // CK = /(S·DX)
+    b.gate(
+        "UN",
+        "CK",
+        &["S", "DX"],
+        vec![vec![(1, 0)], vec![(2, 0)]],
+        1000,
+        2000,
+    );
+    b.reg("R", "Q", "QN", "CK", [1000, 2000, 1000, 0]);
+    b.chips.last_mut().unwrap().in_delays = vec![[0, 0], [0, 0], [1000, 2000]];
+    b.gate("UQ", "QN", &["Q"], not(1), 1000, 2000);
+    let r = analyse(&b.design(), &case(&[("S", 0, 1)], "S"), &Options::default()).unwrap();
+    let glitches: Vec<&sta::CheckOut> = r[0].worst.iter().filter(|c| c.check == "glitch").collect();
+    assert!(glitches.is_empty(), "{glitches:?}");
+}

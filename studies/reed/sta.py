@@ -88,7 +88,7 @@ WORDS = {
 # the case's state as it starts: the queue's (a slot free, for a fetch)
 START = {
     "CLK.TC0": (X, 0), "CLK.TC1": (X, 0), "CLK.TC2": (X, 0), "CLK.CYC_S": (0, 1),
-    "CLK.WPH_S": (1, 0), "CLK.WRS_S": (1, 1),
+    "CLK.WPH_S": (1, 0), "CLK.WRS_S": (1, 1), "CLK.RDA_S": (0, 0),
     # the system's state: no fault the cycle before, no fetch faulted,
     # supervisor mode, the bank and the page map's context 0, the map off
     # (MAP_ON's cases turn it on)
@@ -104,23 +104,8 @@ MAP_ON = {"start": {"MEM.CTX7": (1, 1), "MEM.M31": (0, 0), "MEM.MRANGE": (0, 0),
                     "MEM.FRANGE": (0, 0)},
           "constant": {"MEM.MV": 1, "MEM.MW": 1, "MEM.MX": 1}}
 STROBES = {}
-# named exceptions (RFC 0048 8), each counted in the results: none but
-# the false path below
+# named exceptions (RFC 0048 8), each counted in the results: none
 EXCEPTIONS = []
-# and a false path: LEW (LE's copy) switches the copies' addresses and
-# the copies' and Y's enables, only while the latches are closed, so what
-# it changes reaches them after they close (or as they open); every check
-# but the register file's own (its writes go through LEW) leaves it out
-LEW_REASON = ("LEW changes the read latches' inputs only while they are closed: at least 2 ns "
-              "after they close (a GAL and an output enable, against their 1.8 ns hold), and as "
-              "they open; the engine can't order a change after the enable it follows")
-
-
-def lew_exceptions(ex):
-    return [{"reason": LEW_REASON, "chip": c["ref"], "through": "ALU.LEW"} for c in ex["chips"]
-            if not c["ref"].startswith(("ALU.U_RFA", "ALU.U_RFB"))]
-
-
 # the gated clocks that clear two ticks in (common.gated_clock)
 ARMDS = {"IO.ARMD_ALEK"}
 ARMS = ["IO.ARM_ALEK", "VIDEO.ARM_VALEK", "VIDEO.ARM_VWK", "VIDEO.ARM_PXCK"]
@@ -176,14 +161,6 @@ def case(name, word, ticks, after_mar=False, wired=True):
     pins["LEN0"], pins["LEN1"] = ln & 1, ln >> 1
     start = dict(START)
     start["CLK.LENR0"], start["CLK.LENR1"] = (X, ln & 1), (X, ln >> 1)
-    if clockcard.HALF_WPH:
-        # (WPA and WRS load on the inverted clock: WPA high, WRS inactive,
-        # from the cycle before)
-        del start["CLK.WRS_S"]
-        before["CLK.WPA_S"] = 1
-        if clockcard.LATE_WRS:
-            before["CLK.WRS_S"] = 1
-        start["CLK.WRSE_S"] = (1, 1)
     for a in ARMS:
         start[a] = (0, 0)
         if a.replace("ARM_", "ARMD_") in ARMDS:
@@ -204,7 +181,7 @@ def case(name, word, ticks, after_mar=False, wired=True):
         constant.update(MAP_ON["constant"])
     return {"label": f"{name} @{ticks}", "clock": "CLK.MCLK_S", "pins": pins, "before": before,
             "constant": constant, "start": start, "skip": skip,
-            "branch": ["ALU.WEN"], "exceptions": EXCEPTIONS + lew_exceptions(_ex(wired)), "end": {"net": "CLK.CYC_S", "events": 40}}
+            "branch": ["ALU.WEN"], "exceptions": EXCEPTIONS, "end": {"net": "CLK.CYC_S", "events": 40}}
 
 
 # the wires (min, max ps), from a net's drivers to a receiving pin: the
@@ -261,7 +238,14 @@ def failing(branches, kinds=None):
             and (kinds is None or c["check"] in kinds)]
 
 
-def run(names=None, lengths=(5, 6, 7, 8), paths=1, jobs=None, wired=True):
+# every cycle is 7 ticks (the register file's read, then its write: RFC
+# 0049's clocking-and-front-end.md, 6); 8 to show what a longer one would
+# fix. Shorter ones aren't timed: below 6 the clock card's RDA is never
+# high, so the register file's read wouldn't be either
+LENGTHS = (7, 8)
+
+
+def run(names=None, lengths=LENGTHS, paths=1, jobs=None, wired=True):
     """{word: (ticks, results at them)}: the shortest length at which
     nothing a length can fix fails worse than at the longest."""
     ex = _ex(wired)

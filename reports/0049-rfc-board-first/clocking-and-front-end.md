@@ -377,10 +377,113 @@ the copy and Y may overlap there unless the choice comes earlier.
 
 **Decision (Emily, 2026-11-04):** the cycle not stretched on WEN. The
 netlist stays as it is while the design is completed; this comes back
-after. (Corrected 2026-11-05: I had this as "7 ticks for now" as well,
+after. (Built at 7 ticks, 2026-12-02: [7](#7-the-write-phase-built-at-7-ticks-2026-12-02).
+U_BYP's choice turned out in time: the copy's turn-on at RDA passes by
+0.56 ns.) (Corrected 2026-11-05: I had this as "7 ticks for now" as well,
 everywhere, which Emily didn't decide. Where the other documents quote
 times "at 7 ticks", that is every microcycle at 7, a pessimistic bound,
 not a decided length.)
+
+## 7. The write phase built at 7 ticks (2026-12-02)
+
+**Decision (Emily, 2026-12-02):** build 6's plan as it stands, every
+cycle at 7 ticks, phases on whole ticks from the clock card, at most one
+GAL between the tree and any pin, nothing gated by logic, under the
+strict analysis (no credit across edges, no phase generator on a board),
+and clean the rest of the analysis too. The speed-ups (a generator on
+each board with credit across edges, or a dual-ported register file)
+come later, as an experiment of their own.
+
+**What's built:**
+
+- **The clock card:** U_CGA's phases alone, CYC (ticks 0-1), RDA (1 to
+  n-4), WPH (the last three) and WRS (low from n-2 to n-1), each with a
+  CDC341, and MCLK's. U_CGB, its inverter and WPA and WRSE's trees went:
+  seven packages instead of ten, five clocks on the backplane instead of
+  six, and six spare lines instead of five. The card still takes LEN, so
+  a cycle can be 5 to 8 ticks; the microcode asks for 7 everywhere
+  (`ucode.Word.length()`).
+- **The ALU board's register file** as 6's table: the address muxes
+  (U_RAG, U_RBG) switch to W on WPH; the 573s' LE is RDA; U_BYP drives
+  each copy while RDA is high, unless the read is of the register being
+  written (its address W, WEN set), and Y outside RDA and WPH's low
+  stretch, or in that bypass; U_RFW's strobes are WRS while WEN is set
+  and the cycle isn't cancelled, no longer gated by the address. No LEW,
+  no feedback on LE, and no false path in the analysis.
+- **MEM's write strobe** is WRS too.
+- **MEM's view of FETCH:** a fetch only in a word with no memory
+  operation (the microassembler gives BFREE to no other), so a load's or
+  a store's address enables follow MEM's own MOP as it settles, about 20
+  ns before FETCH gets over the backplane. That brought the loads through
+  the page map in: a load into PC was −5.5 ns at 7, a load and add's
+  flags −1.7.
+- **The engine:** a clean change from or to a value not known through a
+  wire was taken as one that may glitch, which flagged the RAM's write
+  strobe in every store. It now takes each rise or fall the change may
+  be, as RFC 0048's rule 4.2 says ("every value of the unknown inputs");
+  an engine test covers it. v2_hw's and Chibi's tests pass as before.
+- **The analysis** times 7 and 8 ticks only: below 6, RDA is never high,
+  so the register file's read wouldn't be timed at all.
+
+**What the analysis shows at 7:** every setup, strobe, width, glitch and
+handover passes on all 23 kinds of microcycle, the map on and off. The
+register file's tightest is the copy turning on at RDA's rise against Y
+letting go at the cycle's start: 0.56 ns, the edges a tick apart with no
+credit between them. Its other checks have 2 ns or more. Y's enable may
+pulse as RDA rises (WEN, loaded at 0, settles in a window that overlaps
+RDA's by 0.8 ns); the handover check covers it.
+
+**What still fails: holds only,** all of them from before (and fewer):
+
+| Where | Worst | The path |
+|---|---:|---|
+| MEM's FPC, in a jump or a taken branch | −2.1 ns | CTRL's PC, the branch adder, A, MEM: a register on one board into one on another |
+| ALU's and MEM's µPC | −1.7 ns | CTRL's µPC, its control store, U_NA, UPCN: the same |
+| MEM's FAR's enable | −1.4 ns | the fault, from FETCH and SZ over the backplane |
+| MEM's U_VA | −1.1 ns | FLUSH, from CTRL |
+| MEM's U_SZ | −0.2 ns | CYC sampled on the master clock, two trees |
+| each board's microinstruction registers | −0.1 to −0.6 ns | the µPC into the control store into the 574s or 823s on one clock net |
+
+Two things make them, both the analysis's model rather than the design's
+timing as such:
+
+- **The clock trees' spread.** The CDC341's delay is 3.1-4.9 ns, and the
+  engine takes each output and each part on its own: two boards' clocks
+  can be 3.6 ns apart from the two trees alone, and 1.5 more from the
+  slots' traces. The datasheet bounds what matters here more tightly: two
+  outputs of one part 0.6 ns apart (tsk(o)), two parts 1 ns (tsk(pr)).
+  Taking those would credit about 2 ns between boards (by hand: 1.2 for
+  the card's CDC341, 0.8 for the boards'), which clears the µPC (+0.3),
+  FAR (+0.6) and VA (+0.9), and leaves FPC at −0.1.
+- **The wires on a board:** 0-1 ns at every pin, independently, so two
+  pins on one clock net may be 1 ns apart, and a register's data may
+  arrive with no wire at all. Against the control store's output hold
+  of 0 and the ABT parts' holds (1.3 ns for the 823, 1.8 for the 574),
+  the microinstruction registers miss by 0.1-0.6 ns. The routed boards'
+  delays (the PCB branch's) would replace this.
+
+**Open, for Emily:**
+
+1. Whether the analysis may take the CDC341's own skew figures (an
+   engine change, RFC 0048's), or the holds between boards get fixed in
+   the design: a delay of 2-3 ns on UPCN and on the paths into FPC, FAR
+   and VA, which has to be a part with a guaranteed minimum (a buffer's
+   is 1 ns).
+2. The microinstruction registers' holds: sign off on the napkin's wires
+   until the routed delays are in, or change the parts.
+
+**What it costs:** every cycle at 7 is the "at 7 ticks" column of
+[microcode-and-model.md](microcode-and-model.md) and
+[system.md](system.md): 13-17% slower than 6 would have been on RFC
+0050's suite. The kernel on the model: 715,788 instructions, 1,734,708
+cycles, 241 ms.
+
+**The checks:** `heron reed check`, `heron test reed`, `heron reed hw
+check` (four programs at both corners, three seeds: all right, no
+violations on the timed boards), `hw lockstep`, `systest` (the same as
+draft 2's), `fuzz` (every family), the kernel on the model, `heron
+test`, `heron test v2_hw chibi`, and the Rust workspace's fmt, clippy
+and tests.
 
 ## What I'd do
 

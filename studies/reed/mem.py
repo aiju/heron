@@ -179,7 +179,7 @@ def page_map(nl, ck):
         "MAPOE_n": (AND(tr, negate(mapw)), False, True),
         "BYPOE_n": (AND(negate(tr), negate(mapw)), False, True),
         "MAPWOE_n": (mapw, False, True),
-        "MAPWE_n": (AND(mapw, lit("WRSE", 0), lit("KILL_n")), False, True),
+        "MAPWE_n": (AND(mapw, lit("WRS", 0), lit("KILL_n")), False, True),
         "CTXW_n": (AND(eq(mop, F.MOP["CTXW"]), lit("KILL_n")), False, True),
     }
     G.add(nl, "U_MAPC", outs)
@@ -238,6 +238,12 @@ def control(nl, ck):
     al = ["AL0", "AL1"]
     io = lit("IOSP")
     ram_ = lit("IOSP", 0)
+    # a fetch: CTRL's FETCH, but only in a word without a memory operation
+    # (the microassembler gives BFREE to no other: auto_bfree), so that a
+    # load's or a store's enables follow MEM's own MOP as it settles, not
+    # FETCH over the backplane, which settles later (sta)
+    fetch = AND(lit("FETCH"), eq(mop, F.MOP["NONE"]))
+    nofetch = OR(lit("FETCH", 0), negate(eq(mop, F.MOP["NONE"])))
 
     def lane_src(j, size, a0, a1):
         """The source lane for output lane j of a load, or None for 0."""
@@ -256,16 +262,16 @@ def control(nl, ck):
         zero = table(ins, lambda s0, s1, a0, a1: None if (s0 | s1 << 1) == 3 else int(
             lane_src(j, s0 | s1 << 1, a0, a1) is None))
         # a fetch is a word: lane j from lane j
-        sa = OR(AND(lit("FETCH", 0), sa), AND(lit("FETCH"), [{}] if j & 1 else ZERO))
-        sb = OR(AND(lit("FETCH", 0), sb), AND(lit("FETCH"), [{}] if j & 2 else ZERO))
-        zero = AND(lit("FETCH", 0), zero)
+        sa = OR(AND(nofetch, sa), AND(fetch, [{}] if j & 1 else ZERO))
+        sb = OR(AND(nofetch, sb), AND(fetch, [{}] if j & 2 else ZERO))
+        zero = AND(nofetch, zero)
         return sa, sb, zero
     # U_LN0, on MAR's clock: the address's bits 1-0 and A30, loading with
     # MAR (else held); lanes 0-1's selects
     def held(net, src):
         return (OR(AND(lit("ALE"), lit(src)), AND(lit("ALE", 0), lit(net))), True, False)
     outs = {"AL0": held("AL0", "AI0"), "AL1": held("AL1", "AI1"), "IOSP": held("IOSP", "AI30"),
-            "FETCH_n": (lit("FETCH", 0), False, False)}
+            "FETCH_n": (nofetch, False, False)}
     for j in (0, 1):
         sa, sb, z = sel_fns(j)
         outs[f"XSA{j}"], outs[f"XSB{j}"], outs[f"XG{j}"] = (sa, False, False), (sb, False, False), (z, False, False)
@@ -275,8 +281,8 @@ def control(nl, ck):
         sa, sb, z = sel_fns(j)
         outs[f"XSA{j}"], outs[f"XSB{j}"], outs[f"XG{j}"] = (sa, False, False), (sb, False, False), (z, False, False)
     # the rows' chip enables (row 1 for RA21 set; neither while the access is the I/O space's)
-    outs["RCE0_n"] = (OR(lit("RA21", 0), AND(io, lit("FETCH", 0))), False, True)
-    outs["RCE1_n"] = (OR(lit("RA21"), AND(io, lit("FETCH", 0))), False, True)
+    outs["RCE0_n"] = (OR(lit("RA21", 0), AND(io, nofetch)), False, True)
+    outs["RCE1_n"] = (OR(lit("RA21"), AND(io, nofetch)), False, True)
     G.add(nl, "U_LN1", outs)
     # the store lanes' drivers, in the write phase of a store to RAM
     st = AND(store, ram_, lit("WPH"))
@@ -291,9 +297,9 @@ def control(nl, ck):
     G.add(nl, "U_ST", outs)
     # U_WE: each row's lanes' write strobes, while WRS is, in a store to RAM,
     # for the lanes the size and address choose
-    # (WRSE: the strobe a tick into the write phase, which ends a tick
-    # before the cycle does; the register file's WRS is half a tick later)
-    st_w = AND(store, ram_, lit("WRSE", 0), lit("KILL_n"))
+    # (WRS: the strobe a tick into the write phase, which ends a tick
+    # before the cycle does; the register file's too)
+    st_w = AND(store, ram_, lit("WRS", 0), lit("KILL_n"))
     outs = {}
     for row in range(2):
         rsel = lit("RA21", row)
@@ -308,9 +314,9 @@ def control(nl, ck):
     outs = {"ALE_n": (lit("ALE"), False, True)}
     mq = f("MQ")
     outs.update({
-        "MAROE_n": (lit("FETCH"), False, False),
+        "MAROE_n": (fetch, False, False),
         "FPCLD_n": (lit("FLUSH"), False, True),
-        "MXOE_n": (OR(AND(load, ram_), lit("FETCH")), False, True),
+        "MXOE_n": (OR(AND(load, ram_), fetch), False, True),
         # (the I/O space's strobes, but not in a cancelled cycle (KILLQ),
         # nor a user's while the page map is on, its access to the window
         # faulting: from signals settled as the cycle starts, so that the

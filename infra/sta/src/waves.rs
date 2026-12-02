@@ -1470,6 +1470,10 @@ enum OneChange {
 /// it may glitch (1 before and after with no term holding it). None where
 /// that can't be told: the change's own values not known, more than ten
 /// inputs not known, or the output not settling.
+///
+/// A change of p from or to a value not known (a clean one: once at most)
+/// is each change it may be, from 0 or 1 to the other: where p keeps its
+/// value nothing moves.
 fn one_change(
     f: &crate::input::Sop,
     inv: bool,
@@ -1478,9 +1482,38 @@ fn one_change(
     own: &[bool],
     p: usize,
 ) -> Option<OneChange> {
-    if !known(before[p]) || !known(after[p]) {
-        return None;
+    if known(before[p]) && known(after[p]) {
+        return one_change_known(f, inv, before, after, own, p);
     }
+    let values = |v: u8| if known(v) { vec![v] } else { vec![V0, V1] };
+    let mut out = OneChange::None;
+    let (mut vb, mut va) = (before.to_vec(), after.to_vec());
+    for b in values(before[p]) {
+        for a in values(after[p]) {
+            if a == b {
+                continue;
+            }
+            vb[p] = b;
+            va[p] = a;
+            match one_change_known(f, inv, &vb, &va, own, p)? {
+                OneChange::Glitch => return Some(OneChange::Glitch),
+                OneChange::Change => out = OneChange::Change,
+                OneChange::None => {}
+            }
+        }
+    }
+    Some(out)
+}
+
+/// one_change, for a change between values known.
+fn one_change_known(
+    f: &crate::input::Sop,
+    inv: bool,
+    before: &[u8],
+    after: &[u8],
+    own: &[bool],
+    p: usize,
+) -> Option<OneChange> {
     let mut owns = own.iter().enumerate().filter(|x| *x.1).map(|x| x.0);
     let (o, None) = (owns.next(), owns.next()) else {
         return None;

@@ -62,15 +62,13 @@ CONTROL = {
 }
 # the clocks: each from the clock card (clockcard.py), a trace of its own
 # to each slot; a board sees its slot's as X (the machine's net X_BOARD)
-CLOCKS = ("MCLK", "CYC", "WPH", "WPA", "WRS", "WRSE")
+CLOCKS = ("MCLK", "CYC", "RDA", "WPH", "WRS")
 SOURCES = {c: f"{c}_S" for c in CLOCKS}
 BOARDS = ("CTRL", "ALU", "MEM", "IO", "VIDEO")
 
 
 def slot_clock(clock, board):
     return f"{clock}_{board}"
-
-
 
 
 def pin_map():

@@ -150,7 +150,8 @@ multiplexers.
 2. **One input changes** (or several, each in a window of its own, taken
    one at a time). The output's value before and after is computed for
    every value of the unknown inputs (up to ten of them; beyond that,
-   unknown values count as X):
+   unknown values count as X), the changing input's own included: a
+   change from or to a value not known is each rise or fall it may be:
    - different: one rise or fall (a change, if its direction isn't known);
    - 1 both before and after, with no term holding it: a glitch (a
      static hazard: one term turns off before the next turns on);
